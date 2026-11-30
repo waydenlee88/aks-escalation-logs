@@ -1,175 +1,101 @@
-# [006] — 403 Forbidden — Pod Can't Call Kubernetes API (RBAC / ServiceAccount)
+# 🔐 403 Forbidden — Pod Can't Call the Kubernetes API
 
-**Category:** Security / RBAC  
-**Difficulty:** 🔴 Hard  
-**Date:** 2026-12-18
+**Category:** Security / RBAC | **Difficulty:** 🔴 Hard
 
 ---
 
-## Symptom
-
-Customer reported: *"Our operator pod keeps failing. The app logs show 403 errors but it's trying to call an internal endpoint, not an external service."*
+### 1) What You See
 
 ```bash
 kubectl logs operator-pod-7d4f9b-kx2m1 -n operators
 ```
-
 ```
-time="2026-12-18T14:22:04Z" level=error msg="Failed to list ConfigMaps"
-error: configmaps is forbidden: User "system:serviceaccount:operators:operator-sa"
-cannot list resource "configmaps" in API group "" in the namespace "production"
+level=error msg="Failed to list ConfigMaps"
+error: configmaps is forbidden:
+User "system:serviceaccount:operators:operator-sa"
+cannot list resource "configmaps" in namespace "production"
 ```
 
-The pod is hitting the Kubernetes API server and getting 403 Forbidden. Not an external call — an internal one.
+The pod is hitting the Kubernetes API and getting 403. Not an external call — an internal one.
 
 ---
 
-## Investigation
-
-**Step 1 — Confirm what ServiceAccount the pod is running as**
+### 2) What to Run
 
 ```bash
-kubectl get pod operator-pod-7d4f9b-kx2m1 -n operators -o jsonpath='{.spec.serviceAccountName}'
-```
-
-```
-operator-sa
-```
-
-**Step 2 — Check what RBAC is bound to that ServiceAccount**
-
-```bash
-# Check RoleBindings in the operators namespace
+# Step 1 — check what RBAC is bound to the ServiceAccount
 kubectl get rolebindings -n operators -o wide | grep operator-sa
 ```
-
 ```
 operator-binding   operator-role   10d   operator-sa
 ```
 
-There is a RoleBinding. But which Role, and what does it cover?
-
-**Step 3 — Inspect the Role**
-
 ```bash
+# Step 2 — what does that role actually cover?
 kubectl describe role operator-role -n operators
 ```
-
 ```
-Name:         operator-role
-Namespace:    operators
-PolicyRule:
-  Resources          Non-Resource URLs  Resource Names  Verbs
-  ---------          -----------------  --------------  -----
-  configmaps         []                 []              [get list watch]
-  deployments        []                 []              [get list patch]
+Resources    Verbs
+---------    -----
+configmaps   [get list watch]   ← operators namespace only
+deployments  [get list patch]
 ```
 
-The role grants `list configmaps` — but only in the `operators` namespace. The pod is trying to list ConfigMaps in `production`.
-
-**Step 4 — Confirm the cross-namespace access problem**
+Role exists. But a Role is namespace-scoped — it only covers the `operators` namespace.
 
 ```bash
-# Simulate what the SA can do in production namespace
+# Step 3 — confirm the cross-namespace gap
 kubectl auth can-i list configmaps \
   --as=system:serviceaccount:operators:operator-sa \
   -n production
 ```
-
 ```
 no
 ```
 
-```bash
-# Confirm it CAN do it in its own namespace
-kubectl auth can-i list configmaps \
-  --as=system:serviceaccount:operators:operator-sa \
-  -n operators
-```
+---
 
-```
-yes
-```
+### 3) Root Cause
 
-Role is namespace-scoped. The operator needs cross-namespace access but was given a Role instead of a ClusterRole + ClusterRoleBinding.
-
-**Step 5 — Verify the operator actually needs production namespace access**
-
-Checked with the customer: the operator manages deployments and config across all namespaces by design. It was recently migrated from a single-namespace setup and the RBAC was never updated.
+The operator manages resources across namespaces by design. It was given a `Role` (single namespace) instead of a `ClusterRole` (cluster-wide). After the operator was updated to work across namespaces, RBAC was never updated to match.
 
 ---
 
-## What the Logs Showed
-
-The 403 error message from Kubernetes API server includes the exact SA, resource, verb, and namespace in its body. This is one of the most readable errors in Kubernetes — it tells you exactly what's missing. The gap was scope: a Role only covers one namespace; the operator needed cross-namespace coverage requiring a ClusterRole.
-
----
-
-## Root Cause
-
-The operator's ServiceAccount had a Role and RoleBinding scoped only to the `operators` namespace. After the operator was updated to manage resources across namespaces, no RBAC update was made. ClusterRole + ClusterRoleBinding (or multiple RoleBindings in each target namespace) is required for cross-namespace API access.
-
----
-
-## Fix
-
-**Option 1 — ClusterRole + ClusterRoleBinding (grants access cluster-wide)**
+### Fix
 
 ```bash
-# Create a ClusterRole with the needed permissions
+# Option A — ClusterRole for cluster-wide access
 kubectl create clusterrole operator-cluster-role \
   --verb=get,list,watch \
   --resource=configmaps
 
-kubectl create clusterrole operator-deploy-role \
-  --verb=get,list,patch \
-  --resource=deployments
-
-# Bind both to the ServiceAccount
 kubectl create clusterrolebinding operator-cluster-binding \
   --clusterrole=operator-cluster-role \
   --serviceaccount=operators:operator-sa
 
-kubectl create clusterrolebinding operator-deploy-binding \
-  --clusterrole=operator-deploy-role \
-  --serviceaccount=operators:operator-sa
-```
-
-**Option 2 — RoleBinding in each target namespace (least privilege)**
-
-```bash
-# Bind the existing role in production namespace only
+# Option B — RoleBinding in each target namespace (least privilege)
 kubectl create rolebinding operator-production-binding \
   --role=operator-role \
   --serviceaccount=operators:operator-sa \
   -n production
-```
 
-Use Option 2 when the operator only needs access to specific namespaces and you want to maintain least-privilege.
-
-**Verify**
-
-```bash
+# Verify
 kubectl auth can-i list configmaps \
   --as=system:serviceaccount:operators:operator-sa \
   -n production
 ```
-
 ```
 yes
 ```
 
 ---
 
-## Prevention
+### Prevention
 
-- **`kubectl auth can-i` is your RBAC debugger** — run it before deploying any operator or workload that calls the Kubernetes API
-- **Role = single namespace. ClusterRole = cluster-wide.** When a workload spans namespaces, it needs ClusterRole + ClusterRoleBinding (or RoleBindings in each namespace)
-- **Default ServiceAccount has near-zero permissions** — this is intentional. Any pod calling the API needs an explicit SA with explicit grants
-- **Audit quarterly**: `kubectl get clusterrolebindings -o wide | grep serviceaccount` shows all SAs with cluster-wide access — trim anything that doesn't need it
+- **Role = one namespace. ClusterRole = cluster-wide.** When a workload spans namespaces, it needs ClusterRole.
+- Run `kubectl auth can-i` before deploying any pod that calls the Kubernetes API
+- The default ServiceAccount has near-zero permissions by design — always create an explicit SA with explicit grants
 
 ---
 
-## Tags
-
-`#AKS` `#Kubernetes` `#Azure` `#RBAC` `#ServiceAccount` `#403` `#Security` `#ClusterRole`
+*Part of the [AKS Escalation Logs](https://github.com/waydenlee88/aks-escalation-logs) · @cloudwithwayden*
