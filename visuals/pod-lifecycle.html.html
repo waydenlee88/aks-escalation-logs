@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AKS Pod Lifecycle — Interactive Diagram</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1117;--surface:#1a1d27;--surface2:#22263a;--border:#2e3348;
+  --text:#e8eaf2;--muted:#8b90a8;--accent:#4f8ef7;
+  --cp:#3b82f6;--cp-bg:rgba(59,130,246,0.12);
+  --node:#10b981;--node-bg:rgba(16,185,129,0.12);
+  --runtime:#f59e0b;--runtime-bg:rgba(245,158,11,0.12);
+  --app:#ef4444;--app-bg:rgba(239,68,68,0.12);
+  --azure:#8b5cf6;--azure-bg:rgba(139,92,246,0.12);
+  --net:#06b6d4;--net-bg:rgba(6,182,212,0.12);
+  --success:#22c55e;--warn:#f59e0b;--danger:#ef4444;
+}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden}
+
+/* ── Header ── */
+.header{padding:20px 24px 16px;border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.header-left{display:flex;align-items:center;gap:14px}
+.logo{background:var(--accent);color:#fff;font-size:11px;font-weight:700;
+  padding:5px 10px;border-radius:6px;letter-spacing:.5px}
+.header-title{font-size:18px;font-weight:700;color:#fff}
+.header-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.brand{background:#fff;color:#000;font-size:11px;font-weight:700;
+  padding:5px 12px;border-radius:20px}
+
+/* ── Legend ── */
+.legend{display:flex;gap:16px;padding:12px 24px;border-bottom:1px solid var(--border);
+  flex-wrap:wrap;align-items:center}
+.legend-label{font-size:11px;color:var(--muted);font-weight:600;
+  letter-spacing:.5px;text-transform:uppercase;margin-right:4px}
+.leg{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer}
+.leg-dot{width:9px;height:9px;border-radius:50%}
+
+/* ── Main layout ── */
+.main{display:grid;grid-template-columns:1fr 380px;min-height:calc(100vh - 120px)}
+@media(max-width:900px){.main{grid-template-columns:1fr}}
+
+/* ── Flow canvas ── */
+.flow-wrap{padding:20px 20px 20px 24px;overflow-y:auto}
+.flow-title{font-size:12px;font-weight:600;color:var(--muted);
+  letter-spacing:.8px;text-transform:uppercase;margin-bottom:16px}
+
+/* ── Component row ── */
+.comp-row{display:flex;align-items:center;gap:0;margin-bottom:4px;position:relative}
+.comp-label{width:120px;flex-shrink:0;font-size:11px;font-weight:600;
+  color:var(--muted);text-align:right;padding-right:14px;line-height:1.3}
+.comp-line{flex:1;position:relative;min-height:52px;display:flex;align-items:center}
+
+/* ── Node boxes ── */
+.n{display:inline-flex;flex-direction:column;align-items:center;
+  border-radius:10px;border:1.5px solid;padding:7px 11px;
+  cursor:pointer;transition:all .18s ease;position:relative;
+  min-width:90px;text-align:center;user-select:none;flex-shrink:0}
+.n:hover{transform:translateY(-2px);filter:brightness(1.15)}
+.n.active{filter:brightness(1.2);box-shadow:0 0 0 2.5px #fff3}
+.n-icon{font-size:18px;line-height:1;margin-bottom:3px}
+.n-name{font-size:11px;font-weight:700;line-height:1.2}
+.n-sub{font-size:9.5px;color:var(--muted);margin-top:2px;line-height:1.3;max-width:80px}
+
+/* State badge colors */
+.s-pending{background:rgba(59,130,246,0.15);border-color:#3b82f6;color:#93c5fd}
+.s-creating{background:rgba(245,158,11,0.15);border-color:#f59e0b;color:#fcd34d}
+.s-running{background:rgba(34,197,94,0.15);border-color:#22c55e;color:#86efac}
+.s-crash{background:rgba(239,68,68,0.18);border-color:#ef4444;color:#fca5a5}
+.s-imagepull{background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fcd34d}
+.s-oom{background:rgba(139,92,246,0.18);border-color:#8b5cf6;color:#c4b5fd}
+.s-failed{background:rgba(239,68,68,0.15);border-color:#dc2626;color:#fca5a5}
+.s-terminating{background:rgba(107,114,128,0.2);border-color:#6b7280;color:#d1d5db}
+.s-unknown{background:rgba(107,114,128,0.15);border-color:#4b5563;color:#9ca3af}
+.s-completed{background:rgba(34,197,94,0.12);border-color:#16a34a;color:#86efac}
+.s-ctrl{background:var(--cp-bg);border-color:var(--cp);color:#93c5fd}
+.s-azure{background:var(--azure-bg);border-color:var(--azure);color:#c4b5fd}
+.s-net{background:var(--net-bg);border-color:var(--net);color:#67e8f9}
+
+/* ── Arrows (SVG overlay) ── */
+.flow-svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.arrow{stroke:var(--border);stroke-width:1.5;fill:none;marker-end:url(#arr)}
+.arrow-ok{stroke:#22c55e;opacity:.5}
+.arrow-fail{stroke:#ef4444;opacity:.5}
+.arrow-warn{stroke:#f59e0b;opacity:.5}
+
+/* ── The main swimlane diagram ── */
+.diagram{position:relative}
+
+/* ── Happy path row ── */
+.happy-path{display:flex;align-items:center;gap:0;padding:8px 0;position:relative}
+.arrow-h{display:flex;align-items:center;color:var(--border);font-size:14px;
+  padding:0 4px;flex-shrink:0}
+.arrow-h.ok{color:#22c55e;opacity:.7}
+.arrow-h.fail{color:#ef4444;opacity:.8}
+
+/* ── Section dividers ── */
+.section{margin-bottom:20px}
+.section-head{font-size:11px;font-weight:600;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.8px;
+  padding:6px 10px;background:var(--surface2);border-radius:6px;
+  margin-bottom:10px;display:flex;align-items:center;gap:7px}
+.section-head::before{content:'';display:block;width:3px;height:14px;border-radius:2px}
+
+/* ── Failure branches ── */
+.failure-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.recovery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+
+/* ── Connector lines between sections ── */
+.branch-line{border-left:1.5px dashed var(--border);margin-left:60px;
+  padding-left:14px;margin-bottom:16px}
+
+/* ── Detail panel ── */
+.detail{background:var(--surface);border-left:1px solid var(--border);
+  display:flex;flex-direction:column;position:sticky;top:0;max-height:100vh;overflow-y:auto}
+.detail-header{padding:16px 18px 14px;border-bottom:1px solid var(--border);flex-shrink:0}
+.detail-empty{padding:40px 20px;text-align:center;color:var(--muted);font-size:13px}
+.detail-state{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.detail-state-icon{font-size:24px}
+.detail-state-name{font-size:17px;font-weight:700;color:#fff}
+.detail-state-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.detail-layer{display:inline-flex;align-items:center;gap:5px;
+  font-size:11px;font-weight:600;padding:3px 9px;border-radius:20px;margin-top:6px}
+
+.detail-body{padding:14px 18px;flex:1}
+.detail-section{margin-bottom:16px}
+.ds-title{font-size:10px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;
+  color:var(--muted);margin-bottom:8px}
+
+/* Component chips */
+.comp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:4px}
+.chip{font-size:11px;font-weight:600;padding:3px 8px;border-radius:5px;border:1px solid}
+
+/* Trigger list */
+.trigger-list{list-style:none}
+.trigger-list li{font-size:12.5px;color:var(--muted);padding:4px 0;
+  border-bottom:1px solid var(--border);display:flex;gap:7px;align-items:flex-start;line-height:1.45}
+.trigger-list li::before{content:'▸';color:var(--danger);flex-shrink:0;margin-top:1px}
+.trigger-list li.ok::before{content:'▸';color:var(--success)}
+.trigger-list li.warn::before{content:'▸';color:var(--warn)}
+
+/* Commands */
+.cmd-list{display:flex;flex-direction:column;gap:5px}
+.cmd{background:var(--surface2);border:1px solid var(--border);border-radius:7px;
+  padding:8px 10px;font-family:'SF Mono','Fira Code',Consolas,monospace;
+  font-size:11px;color:#a5f3fc;line-height:1.5;position:relative;cursor:pointer}
+.cmd:hover{border-color:var(--accent);background:#1e2235}
+.cmd-label{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;
+  font-size:9.5px;font-weight:600;color:var(--muted);letter-spacing:.4px;
+  text-transform:uppercase;margin-bottom:4px;display:block}
+.cmd-copy{position:absolute;top:7px;right:8px;font-size:9px;color:var(--muted);
+  background:var(--border);padding:2px 5px;border-radius:3px}
+
+/* Look-for */
+.look-items{display:flex;flex-direction:column;gap:4px}
+.look-item{display:flex;gap:7px;align-items:flex-start;font-size:12px;
+  color:var(--muted);padding:5px 8px;background:var(--surface2);border-radius:6px;line-height:1.4}
+.look-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;margin-top:3px}
+
+/* Footer */
+.detail-footer{padding:12px 18px;border-top:1px solid var(--border);
+  font-size:11px;color:var(--muted);flex-shrink:0}
+
+/* Pulse animation for active states */
+@keyframes state-pulse{
+  0%,100%{opacity:1}50%{opacity:.65}
+}
+.pulse{animation:state-pulse 1.8s ease-in-out infinite}
+
+/* Tooltip */
+.tooltip{position:fixed;background:#1e2235;border:1px solid var(--border);
+  color:var(--muted);font-size:11px;padding:4px 9px;border-radius:5px;
+  pointer-events:none;z-index:999;display:none;max-width:200px;line-height:1.4}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-left">
+    <div class="logo">AKS</div>
+    <div>
+      <div class="header-title">Pod Lifecycle — Interactive Diagram</div>
+      <div class="header-sub">Click any state to see components, commands, and what to investigate</div>
+    </div>
+  </div>
+  <div class="brand">@cloudwithwayden</div>
+</div>
+
+<div class="legend">
+  <span class="legend-label">Layer:</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--cp)"></span>Control Plane</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--node)"></span>Node / Kubelet</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--runtime)"></span>Container Runtime</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--app)"></span>Application</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--azure)"></span>Azure Dependency</span>
+  <span class="leg"><span class="leg-dot" style="background:var(--net)"></span>Networking</span>
+</div>
+
+<div class="main">
+
+<!-- ══ LEFT: Flow diagram ══ -->
+<div class="flow-wrap">
+
+  <!-- ── 1: Pod creation → control plane ── -->
+  <div class="section">
+    <div class="section-head" style="--sh-c:var(--cp)">
+      <span style="display:block;width:3px;height:14px;border-radius:2px;background:var(--cp)"></span>
+      1 · Pod Creation — Control Plane
+    </div>
+    <div class="happy-path">
+      <div class="n s-ctrl" data-state="kubectl" id="n-kubectl">
+        <div class="n-icon">⌨️</div>
+        <div class="n-name">kubectl apply</div>
+        <div class="n-sub">Client</div>
+      </div>
+      <div class="arrow-h ok">──▶</div>
+      <div class="n s-ctrl" data-state="apiserver" id="n-apiserver">
+        <div class="n-icon">🖥️</div>
+        <div class="n-name">API Server</div>
+        <div class="n-sub">Validate & Auth</div>
+      </div>
+      <div class="arrow-h ok">──▶</div>
+      <div class="n s-ctrl" data-state="etcd" id="n-etcd">
+        <div class="n-icon">🗄️</div>
+        <div class="n-name">etcd</div>
+        <div class="n-sub">Persist state</div>
+      </div>
+      <div class="arrow-h ok">──▶</div>
+      <div class="n s-ctrl" data-state="scheduler" id="n-scheduler">
+        <div class="n-icon">📋</div>
+        <div class="n-name">Scheduler</div>
+        <div class="n-sub">Assign node</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── PENDING branches ── -->
+  <div class="section">
+    <div class="section-head">
+      <span style="display:block;width:3px;height:14px;border-radius:2px;background:#3b82f6"></span>
+      2 · Scheduling — Pod Status: Pending
+    </div>
+    <div class="happy-path" style="align-items:flex-start;gap:8px">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:6px">
+        <div class="n s-running" data-state="scheduled" id="n-scheduled" style="min-width:100px">
+          <div class="n-icon">✅</div>
+          <div class="n-name">Scheduled</div>
+          <div class="n-sub">Node assigned</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-left:12px">
+        <div style="font-size:10px;color:var(--danger);font-weight:600;letter-spacing:.5px;margin-bottom:2px">FAILS IF →</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap">
+          <div class="n s-pending pulse" data-state="pending-taint" id="n-pending-taint">
+            <div class="n-icon">🏷️</div>
+            <div class="n-name">Pending</div>
+            <div class="n-sub">Taint / no toleration</div>
+          </div>
+          <div class="n s-pending pulse" data-state="pending-resources" id="n-pending-resources">
+            <div class="n-icon">📉</div>
+            <div class="n-name">Pending</div>
+            <div class="n-sub">Insufficient resources</div>
+          </div>
+          <div class="n s-pending pulse" data-state="pending-affinity" id="n-pending-affinity">
+            <div class="n-icon">🔗</div>
+            <div class="n-name">Pending</div>
+            <div class="n-sub">Affinity / selector</div>
+          </div>
+          <div class="n s-pending pulse" data-state="pending-pvc" id="n-pending-pvc">
+            <div class="n-icon">💾</div>
+            <div class="n-name">Pending</div>
+            <div class="n-sub">PVC not bound</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 3: Node / kubelet ── -->
+  <div class="section">
+    <div class="section-head">
+      <span style="display:block;width:3px;height:14px;border-radius:2px;background:var(--node)"></span>
+      3 · Node Admission — Kubelet
+    </div>
+    <div class="happy-path">
+      <div class="n s-ctrl" data-state="kubelet-watch" id="n-kubelet-watch">
+        <div class="n-icon">👁️</div>
+        <div class="n-name">Kubelet</div>
+        <div class="n-sub">Watches API Server</div>
+      </div>
+      <div class="arrow-h ok">──▶</div>
+      <div class="n s-creating" data-state="container-creating" id="n-container-creating">
+        <div class="n-icon">📦</div>
+        <div class="n-name">ContainerCreating</div>
+        <div class="n-sub">Init + pull + mount</div>
+      </div>
+    </div>
+    <div style="margin-top:10px;padding-left:14px">
+      <div style="font-size:10px;color:var(--danger);font-weight:600;letter-spacing:.5px;margin-bottom:6px">FAILS IF →</div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap">
+        <div class="n s-imagepull pulse" data-state="imagepull" id="n-imagepull">
+          <div class="n-icon">🖼️</div>
+          <div class="n-name">ImagePullBackOff</div>
+          <div class="n-sub">Can't pull image</div>
+        </div>
+        <div class="n s-imagepull pulse" data-state="errimagepull" id="n-errimagepull">
+          <div class="n-icon">❌</div>
+          <div class="n-name">ErrImagePull</div>
+          <div class="n-sub">Auth / tag error</div>
+        </div>
+        <div class="n s-pending pulse" data-state="init-container" id="n-init-container">
+          <div class="n-icon">🔄</div>
+          <div class="n-name">Init:Error</div>
+          <div class="n-sub">Init container failed</div>
+        </div>
+        <div class="n s-pending pulse" data-state="volume-mount" id="n-volume-mount">
+          <div class="n-icon">📂</div>
+          <div class="n-name">Pending (stuck)</div>
+          <div class="n-sub">Volume mount fail</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 4: Running ── -->
+  <div class="section">
+    <div class="section-head">
+      <span style="display:block;width:3px;height:14px;border-radius:2px;background:var(--success)"></span>
+      4 · Running — Container Lifecycle
+    </div>
+    <div class="happy-path">
+      <div class="n s-running" data-state="running" id="n-running">
+        <div class="n-icon">🟢</div>
+        <div class="n-name">Running</div>
+        <div class="n-sub">Healthy, liveness OK</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-left:12px">
+        <div style="font-size:10px;color:var(--danger);font-weight:600;letter-spacing:.5px">FAILS IF →</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap">
+          <div class="n s-crash pulse" data-state="crashloop" id="n-crashloop">
+            <div class="n-icon">🔁</div>
+            <div class="n-name">CrashLoopBackOff</div>
+            <div class="n-sub">Restart back-off</div>
+          </div>
+          <div class="n s-oom pulse" data-state="oomkilled" id="n-oomkilled">
+            <div class="n-icon">💥</div>
+            <div class="n-name">OOMKilled</div>
+            <div class="n-sub">Memory limit hit</div>
+          </div>
+          <div class="n s-failed pulse" data-state="failed" id="n-failed">
+            <div class="n-icon">🔴</div>
+            <div class="n-name">Failed</div>
+            <div class="n-sub">Non-zero exit code</div>
+          </div>
+          <div class="n s-unknown pulse" data-state="unknown" id="n-unknown">
+            <div class="n-icon">❓</div>
+            <div class="n-name">Unknown</div>
+            <div class="n-sub">Node unreachable</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 5: Terminal states ── -->
+  <div class="section">
+    <div class="section-head">
+      <span style="display:block;width:3px;height:14px;border-radius:2px;background:var(--muted)"></span>
+      5 · Terminal States
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <div class="n s-terminating" data-state="terminating" id="n-terminating">
+        <div class="n-icon">⏳</div>
+        <div class="n-name">Terminating</div>
+        <div class="n-sub">Graceful shutdown</div>
+      </div>
+      <div class="n s-completed" data-state="completed" id="n-completed">
+        <div class="n-icon">✅</div>
+        <div class="n-name">Completed</div>
+        <div class="n-sub">Job success (exit 0)</div>
+      </div>
+      <div class="n s-failed" data-state="evicted" id="n-evicted">
+        <div class="n-icon">🗑️</div>
+        <div class="n-name">Evicted</div>
+        <div class="n-sub">Node resource pressure</div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /flow-wrap -->
+
+<!-- ══ RIGHT: Detail panel ══ -->
+<div class="detail" id="detail">
+  <div class="detail-empty" id="detail-empty">
+    <div style="font-size:32px;margin-bottom:12px">👆</div>
+    <div style="font-weight:600;color:var(--text);margin-bottom:6px">Click any state</div>
+    <div>See the components involved, what causes it,<br>and exactly what to run to investigate.</div>
+  </div>
+  <div id="detail-content" style="display:none">
+    <div class="detail-header">
+      <div class="detail-state">
+        <div class="detail-state-icon" id="d-icon"></div>
+        <div>
+          <div class="detail-state-name" id="d-name"></div>
+          <div class="detail-state-sub" id="d-sub"></div>
+        </div>
+      </div>
+      <div class="detail-layer" id="d-layer"></div>
+    </div>
+    <div class="detail-body">
+      <div class="detail-section">
+        <div class="ds-title">🔧 Components Involved</div>
+        <div class="comp-chips" id="d-comps"></div>
+      </div>
+      <div class="detail-section">
+        <div class="ds-title">⚡ What Triggers This</div>
+        <ul class="trigger-list" id="d-triggers"></ul>
+      </div>
+      <div class="detail-section">
+        <div class="ds-title">🔍 Commands to Run</div>
+        <div class="cmd-list" id="d-cmds"></div>
+      </div>
+      <div class="detail-section">
+        <div class="ds-title">👀 What to Look For</div>
+        <div class="look-items" id="d-look"></div>
+      </div>
+    </div>
+    <div class="detail-footer" id="d-footer"></div>
+  </div>
+</div>
+
+</div><!-- /main -->
+
+<div class="tooltip" id="tooltip"></div>
+
+<div style="background:#12141f;border-top:1px solid #2e3348;padding:16px 24px 20px">
+  <div style="font-size:11px;font-weight:700;color:#8b90a8;letter-spacing:.7px;text-transform:uppercase;margin-bottom:12px">Reference Documentation</div>
+  <div style="display:flex;gap:32px;flex-wrap:wrap">
+    <div>
+      <div style="font-size:10px;font-weight:700;color:#3b82f6;letter-spacing:.5px;text-transform:uppercase;margin-bottom:8px">Microsoft / AKS Docs</div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <a href="https://learn.microsoft.com/en-us/azure/aks/concepts-pods" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Pods and Workloads Concepts</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/operator-best-practices-scheduler" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">Scheduler Best Practices (taints, affinity, resources)</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/use-managed-identity" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Managed Identity and ACR Integration</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/operator-best-practices-storage" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Storage Best Practices (CSI, PVC, Azure Disk)</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/node-resource-reservations" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Node Resource Reservations</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/troubleshooting" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Troubleshooting Guide</a>
+        <a href="https://learn.microsoft.com/en-us/azure/aks/limit-egress-traffic" target="_blank" style="font-size:11.5px;color:#93c5fd;text-decoration:none">AKS Egress and Network Policies</a>
+      </div>
+    </div>
+    <div>
+      <div style="font-size:10px;font-weight:700;color:#22c55e;letter-spacing:.5px;text-transform:uppercase;margin-bottom:8px">Kubernetes Docs</div>
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <a href="https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Pod Lifecycle</a>
+        <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Taints and Tolerations</a>
+        <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Managing Resources for Containers (requests, limits)</a>
+        <a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Liveness, Readiness, and Startup Probes</a>
+        <a href="https://kubernetes.io/docs/concepts/workloads/pods/init-containers/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Init Containers</a>
+        <a href="https://kubernetes.io/docs/concepts/storage/persistent-volumes/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Persistent Volumes and PVCs</a>
+        <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/" target="_blank" style="font-size:11.5px;color:#86efac;text-decoration:none">Node-pressure Eviction</a>
+      </div>
+    </div>
+    <div>
+      <div style="font-size:10px;font-weight:700;color:#a78bfa;letter-spacing:.5px;text-transform:uppercase;margin-bottom:8px">Built by</div>
+      <div style="font-size:12px;color:#8b90a8;line-height:1.6">
+        github.com/waydenlee88/aks-escalation-logs<br>
+        <span style="color:#c4b5fd;font-weight:600">@cloudwithwayden</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+var STATES = {
+
+  kubectl:{
+    icon:'⌨️', name:'kubectl apply', sub:'Pod creation request from client',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'kubectl client',c:'var(--cp)'},{l:'kubeconfig',c:'var(--cp)'},{l:'API Server',c:'var(--cp)'}],
+    triggers:[
+      {t:'User runs kubectl apply -f or helm install',ok:true},
+      {t:'Manifest is serialized and sent to API Server via HTTPS',ok:true},
+      {t:'Admission controllers run (OPA, PSP, webhooks)',ok:false},
+      {t:'Request rejected if RBAC or quota check fails',ok:false}
+    ],
+    cmds:[
+      {l:'Dry run to validate before applying',c:'kubectl apply -f pod.yaml --dry-run=server'},
+      {l:'Check your context and cluster',c:'kubectl config current-context'},
+      {l:'Verify RBAC permission',c:'kubectl auth can-i create pods -n <namespace>'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"Error from server (Forbidden)" → RBAC issue, check ClusterRoleBinding'},
+      {d:'var(--warn)',t:'"namespaces not found" → wrong namespace or context'},
+      {d:'var(--success)',t:'pod/name created → submitted successfully, check status next'}
+    ],
+    footer:'📌 Layer: Client → Control Plane'
+  },
+
+  apiserver:{
+    icon:'🖥️', name:'API Server', sub:'Validates, authenticates, and persists pod spec',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'kube-apiserver',c:'var(--cp)'},{l:'etcd',c:'var(--cp)'},{l:'Admission Controllers',c:'var(--cp)'},{l:'AAD/RBAC',c:'var(--azure)'}],
+    triggers:[
+      {t:'JWT token validated against AAD (AKS uses OIDC)',ok:false},
+      {t:'RBAC checked: does the subject have "create pods" in this namespace?',ok:false},
+      {t:'Admission webhooks run (MutatingAdmissionWebhook, ValidatingAdmissionWebhook)',ok:false},
+      {t:'ResourceQuota checked — if namespace quota exceeded, request rejected',ok:false},
+      {t:'Pod spec written to etcd if all checks pass',ok:true}
+    ],
+    cmds:[
+      {l:'Check API server audit logs (AKS diagnostic settings)',c:'az aks enable-addons --addons monitoring -n <cluster> -g <rg>'},
+      {l:'Describe pod to see events from API server',c:'kubectl describe pod <pod> -n <ns>'},
+      {l:'Check namespace resource quota',c:'kubectl describe resourcequota -n <ns>'},
+      {l:'List admission webhooks that could be rejecting',c:'kubectl get validatingwebhookconfigurations'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"403 Forbidden" → check RBAC for the service account or user'},
+      {d:'var(--danger)',t:'"exceeded quota" → ResourceQuota hit, increase limits or free resources'},
+      {d:'var(--warn)',t:'Admission webhook timeout → check webhook service health'},
+      {d:'var(--success)',t:'resourceVersion on pod → successfully persisted to etcd'}
+    ],
+    footer:'📌 AKS control plane is managed by Microsoft — use az aks show for health'
+  },
+
+  etcd:{
+    icon:'🗄️', name:'etcd', sub:'Distributed key-value store — source of truth for cluster state',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'etcd',c:'var(--cp)'},{l:'API Server',c:'var(--cp)'}],
+    triggers:[
+      {t:'Pod spec serialized and written to /registry/pods/<namespace>/<name>',ok:true},
+      {t:'API Server watches etcd for changes — triggers controllers and scheduler',ok:true},
+      {t:'In AKS, etcd is fully managed — you cannot access it directly',ok:false}
+    ],
+    cmds:[
+      {l:'Check AKS control plane health (includes etcd)',c:'az aks show -n <cluster> -g <rg> --query "provisioningState"'},
+      {l:'Check API server connectivity from node',c:'kubectl get pods -n kube-system -l component=kube-apiserver'},
+      {l:'Look for etcd-related events in control plane logs',c:'az aks get-credentials -n <cluster> -g <rg>'}
+    ],
+    look:[
+      {d:'var(--warn)',t:'Cluster returns stale data → possible etcd compaction lag (AKS-managed)'},
+      {d:'var(--danger)',t:'API Server unavailable → check AKS service health in Azure Portal'},
+      {d:'var(--success)',t:'resourceVersion increments → writes succeeding normally'}
+    ],
+    footer:'📌 etcd is AKS-managed. Issues here show as API Server unavailability.'
+  },
+
+  scheduler:{
+    icon:'📋', name:'Scheduler', sub:'Finds the best node for the pod',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'Node conditions',c:'var(--node)'},{l:'etcd',c:'var(--cp)'}],
+    triggers:[
+      {t:'Scheduler watches for unbound pods (no nodeName set)',ok:true},
+      {t:'Filtering: removes nodes that fail predicates (taints, resources, affinity)',ok:false},
+      {t:'Scoring: ranks remaining nodes by least-requested CPU/memory, spreading',ok:true},
+      {t:'Writes nodeName to pod spec in etcd → kubelet on that node picks it up',ok:true}
+    ],
+    cmds:[
+      {l:'Check scheduler events for a pending pod',c:'kubectl describe pod <pod> -n <ns> | grep -A20 Events'},
+      {l:'See node capacity and allocatable resources',c:'kubectl describe nodes | grep -A5 Allocatable'},
+      {l:'Check all node conditions',c:'kubectl get nodes -o wide'},
+      {l:'View scheduler logs (AKS managed, via kubectl)',c:'kubectl logs -n kube-system -l component=kube-scheduler'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"0/3 nodes are available" → all nodes failed predicates, see reasons'},
+      {d:'var(--danger)',t:'"insufficient cpu/memory" → need to scale node pool'},
+      {d:'var(--warn)',t:'"node(s) had taint" → pod needs tolerations'},
+      {d:'var(--warn)',t:'"node(s) didn\'t match node affinity" → nodeSelector/affinity mismatch'}
+    ],
+    footer:'📌 Key: kubectl describe pod → Events section shows scheduler decision details'
+  },
+
+  'pending-taint':{
+    icon:'🏷️', name:'Pending — Taint / No Toleration', sub:'Scheduler rejected all nodes due to taint rules',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'Node Taints',c:'var(--node)'},{l:'Pod Spec',c:'var(--app)'}],
+    triggers:[
+      {t:'Node pool has a taint: e.g., dedicated=gpu:NoSchedule',ok:false},
+      {t:'Pod spec has no matching toleration',ok:false},
+      {t:'AKS system node pool has CriticalAddonsOnly taint by default',ok:false},
+      {t:'Spot node pools use kubernetes.azure.com/scalesetpriority=spot:NoSchedule',ok:false}
+    ],
+    cmds:[
+      {l:'See what taints are on each node',c:'kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints'},
+      {l:'Check pod events for taint rejection message',c:'kubectl describe pod <pod> | grep -A5 "had taint"'},
+      {l:'See current tolerations on the pod',c:'kubectl get pod <pod> -o jsonpath="{.spec.tolerations}"'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"node(s) had taint X: NoSchedule, that the pod didn\'t tolerate"'},
+      {d:'var(--warn)',t:'Spot node taint: add toleration key: kubernetes.azure.com/scalesetpriority'},
+      {d:'var(--success)',t:'Fix: add tolerations block to pod/deployment spec'}
+    ],
+    footer:'💡 Fix: tolerations:\n  - key: "dedicated"\n    operator: "Equal"\n    value: "gpu"\n    effect: "NoSchedule"'
+  },
+
+  'pending-resources':{
+    icon:'📉', name:'Pending — Insufficient Resources', sub:'No node has enough CPU or memory',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'Node Pool',c:'var(--node)'},{l:'VMSS',c:'var(--azure)'},{l:'Cluster Autoscaler',c:'var(--azure)'}],
+    triggers:[
+      {t:'Pod requests.cpu or requests.memory exceeds all node Allocatable',ok:false},
+      {t:'Node pool at max count — cluster autoscaler cannot add nodes',ok:false},
+      {t:'Namespace LimitRange forces minimum requests that exceed availability',ok:false},
+      {t:'Daemonsets and system pods consumed most allocatable capacity',ok:false}
+    ],
+    cmds:[
+      {l:'Check allocatable vs requested per node',c:'kubectl describe nodes | grep -E "Allocatable|Requests" -A6'},
+      {l:'See top resource consumers',c:'kubectl top nodes && kubectl top pods -A --sort-by=cpu'},
+      {l:'Check cluster autoscaler logs',c:'kubectl logs -n kube-system -l app=cluster-autoscaler --tail=50'},
+      {l:'Scale node pool manually if needed',c:'az aks nodepool scale -g <rg> -n <cluster> --nodepool-name <pool> --node-count <N>'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"Insufficient cpu" or "Insufficient memory" in pod events'},
+      {d:'var(--warn)',t:'Cluster autoscaler: "max node group size reached"'},
+      {d:'var(--warn)',t:'Nodes at 90%+ allocatable utilization before this pod arrived'}
+    ],
+    footer:'📌 Source: kubectl describe pod → Events + kubectl describe nodes → Allocatable'
+  },
+
+  'pending-affinity':{
+    icon:'🔗', name:'Pending — Affinity / Node Selector', sub:'No node matches the pod\'s placement rules',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'Node Labels',c:'var(--node)'},{l:'Pod Spec',c:'var(--app)'}],
+    triggers:[
+      {t:'nodeSelector label not present on any node',ok:false},
+      {t:'requiredDuringSchedulingIgnoredDuringExecution affinity not matched',ok:false},
+      {t:'Inter-pod anti-affinity blocks placement (too few nodes)',ok:false},
+      {t:'topology.kubernetes.io/zone mismatch for zone-pinned workloads',ok:false}
+    ],
+    cmds:[
+      {l:'Check node labels',c:'kubectl get nodes --show-labels'},
+      {l:'Show pod affinity spec',c:'kubectl get pod <pod> -o jsonpath="{.spec.affinity}" | python3 -m json.tool'},
+      {l:'Check nodeSelector on pod',c:'kubectl get pod <pod> -o jsonpath="{.spec.nodeSelector}"'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"node(s) didn\'t match Pod\'s node affinity/selector"'},
+      {d:'var(--warn)',t:'nodeSelector: kubernetes.io/os: linux but node label is different'},
+      {d:'var(--success)',t:'Fix: kubectl label node <node> <key>=<value> or update pod spec'}
+    ],
+    footer:'📌 AKS tip: agentpool label is added automatically to all nodes in a pool'
+  },
+
+  'pending-pvc':{
+    icon:'💾', name:'Pending — PVC Not Bound', sub:'Volume claim cannot be satisfied',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'CSI Driver',c:'var(--node)'},{l:'Azure Disk/File',c:'var(--azure)'},{l:'StorageClass',c:'var(--node)'}],
+    triggers:[
+      {t:'PVC references a StorageClass that does not exist',ok:false},
+      {t:'Azure Disk not available in the zone the pod is scheduled to',ok:false},
+      {t:'Managed Identity missing Contributor role for disk creation',ok:false},
+      {t:'PVC waiting for first consumer (WaitForFirstConsumer binding mode)',ok:false}
+    ],
+    cmds:[
+      {l:'Check PVC status',c:'kubectl describe pvc <pvc-name> -n <ns>'},
+      {l:'Check storage class exists',c:'kubectl get storageclass'},
+      {l:'Check CSI driver pod health',c:'kubectl get pods -n kube-system | grep csi'},
+      {l:'Look for CSI driver errors',c:'kubectl logs -n kube-system -l app=azuredisk-csi-driver --tail=30'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'PVC stuck in Pending: "no persistent volumes available" or "StorageClass not found"'},
+      {d:'var(--warn)',t:'Azure Disk: zone mismatch between PVC and node pool zone'},
+      {d:'var(--warn)',t:'CSI driver logs: "403 Forbidden" → Managed Identity missing role'}
+    ],
+    footer:'📌 AKS CSI drivers: disk.csi.azure.com and file.csi.azure.com'
+  },
+
+  'kubelet-watch':{
+    icon:'👁️', name:'Kubelet', sub:'Node agent that runs and manages containers',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'containerd',c:'var(--runtime)'},{l:'API Server',c:'var(--cp)'},{l:'CNI',c:'var(--net)'}],
+    triggers:[
+      {t:'Kubelet watches API Server for pods assigned to its node',ok:true},
+      {t:'Calls container runtime (containerd) to pull image and start container',ok:true},
+      {t:'Sets up CNI networking (Azure CNI or kubenet)',ok:true},
+      {t:'Reports pod status back to API Server',ok:true},
+      {t:'Runs liveness and readiness probes on schedule',ok:true}
+    ],
+    cmds:[
+      {l:'SSH to node and check kubelet service',c:'systemctl status kubelet'},
+      {l:'Get kubelet logs (AKS nodes)',c:'journalctl -u kubelet -n 100 --no-pager'},
+      {l:'Check kubelet certs (rotation issues)',c:'ls -la /var/lib/kubelet/pki/'},
+      {l:'See kubelet events reported to API server',c:'kubectl get events -n kube-system --field-selector source=kubelet'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'kubelet: "not ready" → check node conditions with kubectl describe node'},
+      {d:'var(--warn)',t:'kubelet cert expired → node goes NotReady, pods go Unknown'},
+      {d:'var(--warn)',t:'containerd not running → all container operations fail on this node'}
+    ],
+    footer:'📌 AKS: node issues often surface as pod status Unknown or Terminating stuck'
+  },
+
+  'container-creating':{
+    icon:'📦', name:'ContainerCreating', sub:'Kubelet setting up the container environment',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'containerd',c:'var(--runtime)'},{l:'CNI (Azure CNI)',c:'var(--net)'},{l:'CSI Driver',c:'var(--node)'},{l:'ACR',c:'var(--azure)'}],
+    triggers:[
+      {t:'Kubelet calls containerd to pull image from registry',ok:true},
+      {t:'CNI plugin assigns pod IP address (Azure CNI takes IP from VNet subnet)',ok:true},
+      {t:'CSI driver mounts volumes (Azure Disk, Azure File, Secret, ConfigMap)',ok:true},
+      {t:'Init containers run sequentially — all must exit 0',ok:true},
+      {t:'Stuck here: image pull slow, volume mount pending, init container looping',ok:false}
+    ],
+    cmds:[
+      {l:'Watch pod status transitions',c:'kubectl get pod <pod> -w'},
+      {l:'Check all events for the pod',c:'kubectl describe pod <pod> -n <ns>'},
+      {l:'Check if image pull is happening',c:'kubectl describe pod <pod> | grep -A5 "Pulling image"'},
+      {l:'Check secret/configmap mounts',c:'kubectl get secret <secret> -n <ns> -o yaml'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Stuck for >5 min: "MountVolume.SetUp failed" → CSI or Azure issue'},
+      {d:'var(--warn)',t:'"Pulling image" for a long time → large image, slow network, or throttled'},
+      {d:'var(--warn)',t:'Init container in Error loop → check init container logs separately'}
+    ],
+    footer:'📌 Check: kubectl logs <pod> -c <init-container-name> for init failures'
+  },
+
+  imagepull:{
+    icon:'🖼️', name:'ImagePullBackOff', sub:'Kubelet cannot pull the container image — retrying with back-off',
+    layer:'Azure Dependency', layer_color:'var(--azure)', layer_bg:'var(--azure-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'containerd',c:'var(--runtime)'},{l:'ACR',c:'var(--azure)'},{l:'Managed Identity',c:'var(--azure)'},{l:'Docker Hub',c:'var(--net)'}],
+    triggers:[
+      {t:'Image tag does not exist in the registry (typo or not pushed yet)',ok:false},
+      {t:'Private registry — kubelet has no pull credentials',ok:false},
+      {t:'AKS Managed Identity missing AcrPull role on the ACR',ok:false},
+      {t:'ACR firewall blocking kubelet node IPs',ok:false},
+      {t:'Docker Hub rate limit hit (429 Too Many Requests)',ok:false}
+    ],
+    cmds:[
+      {l:'Check pod events for exact error',c:'kubectl describe pod <pod> | grep -A5 Events'},
+      {l:'Verify ACR image and tag exist',c:'az acr repository show-tags -n <acr> --repository <image>'},
+      {l:'Check kubelet Managed Identity has AcrPull',c:'az role assignment list --assignee <kubelet-client-id> --scope /subscriptions/.../acr'},
+      {l:'Test pull manually from node',c:'crictl pull <image:tag>'},
+      {l:'Check if imagePullSecret is set',c:'kubectl get pod <pod> -o jsonpath="{.spec.imagePullSecrets}"'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"401 Unauthorized" → missing AcrPull role on Managed Identity'},
+      {d:'var(--danger)',t:'"manifest unknown" → image tag doesn\'t exist in registry'},
+      {d:'var(--warn)',t:'"429 Too Many Requests" → Docker Hub rate limit, use ACR instead'},
+      {d:'var(--warn)',t:'"connection timed out" → ACR firewall or private endpoint issue'}
+    ],
+    footer:'📌 AKS fix: az aks update --attach-acr <acr-name> -n <cluster> -g <rg>'
+  },
+
+  errimagepull:{
+    icon:'❌', name:'ErrImagePull', sub:'Immediate error on first pull attempt — before back-off starts',
+    layer:'Azure Dependency', layer_color:'var(--azure)', layer_bg:'var(--azure-bg)',
+    comps:[{l:'containerd',c:'var(--runtime)'},{l:'ACR / Registry',c:'var(--azure)'},{l:'DNS',c:'var(--net)'}],
+    triggers:[
+      {t:'First pull attempt returns non-retriable error (404, 401)',ok:false},
+      {t:'Kubernetes transitions to ImagePullBackOff after first ErrImagePull',ok:false},
+      {t:'DNS resolution failure for registry hostname',ok:false}
+    ],
+    cmds:[
+      {l:'Check exact error message',c:'kubectl describe pod <pod> | grep -A3 "Failed to pull"'},
+      {l:'Check DNS resolution from node',c:'nslookup <acr>.azurecr.io'},
+      {l:'Validate image reference in spec',c:'kubectl get pod <pod> -o jsonpath="{.spec.containers[*].image}"'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"repository does not exist" → wrong registry URL or image name'},
+      {d:'var(--danger)',t:'"no such host" → DNS failure, check CoreDNS and VNet DNS settings'},
+      {d:'var(--success)',t:'ErrImagePull → ImagePullBackOff is the normal progression (back-off starts)'}
+    ],
+    footer:'📌 ErrImagePull is first attempt. ImagePullBackOff is the retry with exponential delay.'
+  },
+
+  'init-container':{
+    icon:'🔄', name:'Init:Error / Init:CrashLoopBackOff', sub:'Init container failed before main container started',
+    layer:'Application', layer_color:'var(--app)', layer_bg:'var(--app-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'Init Container',c:'var(--app)'},{l:'API Server',c:'var(--cp)'}],
+    triggers:[
+      {t:'Init container exited with non-zero code',ok:false},
+      {t:'Init container waiting for external dependency (DB migration, secret)',ok:false},
+      {t:'All init containers must succeed before main container starts',ok:false}
+    ],
+    cmds:[
+      {l:'Check init container logs (use -c flag)',c:'kubectl logs <pod> -c <init-container-name>'},
+      {l:'See init container status',c:'kubectl get pod <pod> -o jsonpath="{.status.initContainerStatuses}"'},
+      {l:'Describe pod for events',c:'kubectl describe pod <pod> | grep -A5 Init'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Non-zero exit in init container logs → app bug or missing dependency'},
+      {d:'var(--warn)',t:'Init container waiting for a secret or configmap that does not exist yet'}
+    ],
+    footer:'📌 Init containers run in order. First failure stops all subsequent init containers.'
+  },
+
+  'volume-mount':{
+    icon:'📂', name:'Pending (stuck) — Volume Mount Failure', sub:'Kubelet cannot attach or mount a volume',
+    layer:'Azure Dependency', layer_color:'var(--azure)', layer_bg:'var(--azure-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'CSI Driver',c:'var(--node)'},{l:'Azure Disk',c:'var(--azure)'},{l:'Azure File',c:'var(--azure)'}],
+    triggers:[
+      {t:'Azure Disk already attached to another node (ReadWriteOnce limit)',ok:false},
+      {t:'CSI driver pod not running on the target node',ok:false},
+      {t:'Managed Identity missing Contributor role for disk operations',ok:false},
+      {t:'Secret or ConfigMap referenced in volume does not exist',ok:false}
+    ],
+    cmds:[
+      {l:'Check mount events on the pod',c:'kubectl describe pod <pod> | grep -i "mount\\|volume\\|attach"'},
+      {l:'Check CSI driver daemonset health',c:'kubectl get pods -n kube-system | grep csi'},
+      {l:'Check if disk is already attached elsewhere',c:'az disk show -g <rg> -n <disk> --query diskState'},
+      {l:'Check secret exists in namespace',c:'kubectl get secret <secret-name> -n <ns>'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"Multi-Attach error for volume" → Azure Disk is RWO, can\'t mount on 2 nodes'},
+      {d:'var(--danger)',t:'"SecretNotFound" or "ConfigMapNotFound" in events'},
+      {d:'var(--warn)',t:'CSI driver pod in CrashLoopBackOff → all disk/file mounts on that node fail'}
+    ],
+    footer:'📌 Azure Disk = ReadWriteOnce only. Use Azure File (NFS/SMB) for ReadWriteMany.'
+  },
+
+  running:{
+    icon:'🟢', name:'Running', sub:'Container is healthy — liveness and readiness probes passing',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'containerd',c:'var(--runtime)'},{l:'App',c:'var(--app)'},{l:'kube-proxy/CNI',c:'var(--net)'}],
+    triggers:[
+      {t:'All containers started, main process running',ok:true},
+      {t:'Liveness probe passing — kubelet does not restart container',ok:true},
+      {t:'Readiness probe passing — pod added to Service endpoints',ok:true},
+      {t:'NOT running (Readiness fails): pod removed from Service but stays Running',ok:false}
+    ],
+    cmds:[
+      {l:'Check running pod resource usage',c:'kubectl top pod <pod> --containers'},
+      {l:'Check live container logs',c:'kubectl logs <pod> -f --tail=100'},
+      {l:'Check pod readiness',c:'kubectl get pod <pod> -o wide'},
+      {l:'Check if pod is in Service endpoints',c:'kubectl get endpoints <service-name> -n <ns>'}
+    ],
+    look:[
+      {d:'var(--warn)',t:'Running but NOT Ready → readiness probe failing, pod excluded from Service'},
+      {d:'var(--warn)',t:'High restart count on a "Running" pod → it was crashing, check --previous logs'},
+      {d:'var(--success)',t:'READY 1/1 and low restart count → healthy'}
+    ],
+    footer:'📌 Running ≠ Ready. Check READY column: 1/1 means container passed readiness probe.'
+  },
+
+  crashloop:{
+    icon:'🔁', name:'CrashLoopBackOff', sub:'Container keeps crashing — Kubernetes applies exponential back-off',
+    layer:'Application', layer_color:'var(--app)', layer_bg:'var(--app-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'containerd',c:'var(--runtime)'},{l:'App process',c:'var(--app)'},{l:'Liveness Probe',c:'var(--node)'}],
+    triggers:[
+      {t:'App exits non-zero on startup (missing config, exception at boot)',ok:false},
+      {t:'Liveness probe fails repeatedly — kubelet kills and restarts container',ok:false},
+      {t:'OOMKilled on startup (before OOMKilled status shows)',ok:false},
+      {t:'Entrypoint or CMD is wrong in Dockerfile',ok:false},
+      {t:'Back-off timing: 10s → 20s → 40s → 80s → 160s → 300s (5 min max)',ok:false}
+    ],
+    cmds:[
+      {l:'Read logs from previous crashed container',c:'kubectl logs <pod> --previous'},
+      {l:'Check restart count and last state',c:'kubectl describe pod <pod> | grep -A10 "Last State"'},
+      {l:'Check liveness probe config',c:'kubectl get pod <pod> -o jsonpath="{.spec.containers[*].livenessProbe}"'},
+      {l:'Watch restarts in real time',c:'kubectl get pod <pod> -w'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"Back-off restarting failed container" in Events'},
+      {d:'var(--danger)',t:'Last State: exit code — 1=app error, 137=OOMKilled/SIGKILL, 143=SIGTERM'},
+      {d:'var(--warn)',t:'livenessProbe too aggressive (short timeout, initialDelaySeconds too low)'},
+      {d:'var(--warn)',t:'Previous logs empty → container died too fast to write any logs'}
+    ],
+    footer:'📌 Key command: kubectl logs <pod> --previous\nExit 137 = OOMKilled. Exit 1 = App crash.'
+  },
+
+  oomkilled:{
+    icon:'💥', name:'OOMKilled', sub:'Linux kernel killed the container — exceeded memory limit',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'Linux kernel OOM killer',c:'var(--node)'},{l:'cgroups',c:'var(--node)'},{l:'kubelet',c:'var(--node)'},{l:'App',c:'var(--app)'}],
+    triggers:[
+      {t:'Container hit resources.limits.memory ceiling',ok:false},
+      {t:'No memory limit set — app spikes and kernel kills the process',ok:false},
+      {t:'Memory leak in application',ok:false},
+      {t:'Ephemeral storage limit exceeded (also causes OOMKilled-like eviction)',ok:false}
+    ],
+    cmds:[
+      {l:'Confirm OOMKill and exit code 137',c:'kubectl describe pod <pod> | grep -A5 "Last State"'},
+      {l:'Check current memory usage',c:'kubectl top pod <pod> --containers'},
+      {l:'Check memory limit set on the container',c:'kubectl get pod <pod> -o jsonpath="{.spec.containers[*].resources}"'},
+      {l:'View node memory pressure events',c:'kubectl describe node <node> | grep -A10 Conditions'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Last State: Terminated, Reason: OOMKilled, exit code: 137'},
+      {d:'var(--danger)',t:'No limits.memory set → kernel can kill at any point under node pressure'},
+      {d:'var(--warn)',t:'Memory usage climbing to limit → app memory leak, profile the application'},
+      {d:'var(--warn)',t:'Node MemoryPressure condition True → node-level OOM risk for all pods'}
+    ],
+    footer:'📌 Fix: set resources.limits.memory AND resources.requests.memory in pod spec'
+  },
+
+  failed:{
+    icon:'🔴', name:'Failed', sub:'All containers in the pod have terminated — at least one exited non-zero',
+    layer:'Application', layer_color:'var(--app)', layer_bg:'var(--app-bg)',
+    comps:[{l:'kubelet',c:'var(--node)'},{l:'App process',c:'var(--app)'},{l:'Job controller',c:'var(--cp)'}],
+    triggers:[
+      {t:'Pod has restartPolicy: Never or OnFailure and container exits non-zero',ok:false},
+      {t:'Job pod fails all retries (backoffLimit exceeded)',ok:false},
+      {t:'Application throws unhandled exception and exits',ok:false}
+    ],
+    cmds:[
+      {l:'Check exit codes of all containers',c:'kubectl get pod <pod> -o jsonpath="{.status.containerStatuses[*].state}"'},
+      {l:'Read final logs before failure',c:'kubectl logs <pod> --previous'},
+      {l:'Check Job status and backoff count',c:'kubectl describe job <job-name>'},
+      {l:'Get pod events',c:'kubectl describe pod <pod> | tail -20'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Exit code 1 → application-level error, check app logs'},
+      {d:'var(--danger)',t:'Exit code 137 → OOMKilled (increase memory limits)'},
+      {d:'var(--danger)',t:'Exit code 143 → SIGTERM sent (pod was terminated externally)'},
+      {d:'var(--warn)',t:'Job: "backoffLimit exceeded" → all retry attempts failed'}
+    ],
+    footer:'📌 Exit codes: 0=success, 1=app error, 137=OOM/kill, 143=graceful term'
+  },
+
+  unknown:{
+    icon:'❓', name:'Unknown', sub:'Node is not reachable — API Server lost contact with kubelet',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'API Server',c:'var(--cp)'},{l:'kubelet',c:'var(--node)'},{l:'Node VM',c:'var(--azure)'},{l:'VMSS',c:'var(--azure)'}],
+    triggers:[
+      {t:'Node VM crashed or was deleted from Azure',ok:false},
+      {t:'Kubelet process stopped running on the node',ok:false},
+      {t:'Network partition between API Server and node',ok:false},
+      {t:'Certificate rotation failure — kubelet cannot authenticate',ok:false},
+      {t:'Node NotReady for >node-monitor-grace-period (default 40s)',ok:false}
+    ],
+    cmds:[
+      {l:'Check node conditions',c:'kubectl describe node <node> | grep -A10 Conditions'},
+      {l:'Check node status',c:'kubectl get nodes -o wide'},
+      {l:'Check if VM exists in Azure',c:'az vmss list-instances -g <node-rg> -n <vmss-name>'},
+      {l:'Get node not-ready reason',c:'kubectl get node <node> -o jsonpath="{.status.conditions[?(@.type==\'Ready\')].message}"'},
+      {l:'Force delete stuck pod (last resort)',c:'kubectl delete pod <pod> --grace-period=0 --force'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Node NotReady + all pods on it → Unknown: node-level failure'},
+      {d:'var(--danger)',t:'VMSS instance missing in Azure Portal → VM was deleted'},
+      {d:'var(--warn)',t:'Node memory/disk pressure → kubelet stops reporting, eventually NotReady'},
+      {d:'var(--warn)',t:'Stuck Terminating pods after node failure → need force delete'}
+    ],
+    footer:'📌 Pods on Unknown nodes stay Terminating forever unless force-deleted.'
+  },
+
+  terminating:{
+    icon:'⏳', name:'Terminating', sub:'Pod received delete signal — running graceful shutdown (SIGTERM)',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'API Server',c:'var(--cp)'},{l:'kubelet',c:'var(--node)'},{l:'kube-proxy',c:'var(--net)'},{l:'App (SIGTERM handler)',c:'var(--app)'}],
+    triggers:[
+      {t:'kubectl delete pod or rolling update triggered',ok:true},
+      {t:'API Server sets deletionTimestamp, kubelet sends SIGTERM to container',ok:true},
+      {t:'Pod removed from Service endpoints immediately',ok:true},
+      {t:'terminationGracePeriodSeconds countdown starts (default 30s)',ok:true},
+      {t:'After grace period: SIGKILL sent — forced termination',ok:false}
+    ],
+    cmds:[
+      {l:'Check if stuck in Terminating',c:'kubectl get pod <pod> -o wide'},
+      {l:'Check finalizers blocking deletion',c:'kubectl get pod <pod> -o jsonpath="{.metadata.finalizers}"'},
+      {l:'Force delete if node is gone',c:'kubectl delete pod <pod> --grace-period=0 --force'},
+      {l:'Check preStop hook errors',c:'kubectl describe pod <pod> | grep -A5 preStop'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'Stuck Terminating >5 min → finalizer not cleared, or node is gone'},
+      {d:'var(--warn)',t:'App ignores SIGTERM → SIGKILL after grace period, connections dropped'},
+      {d:'var(--warn)',t:'preStop hook failing → delays termination, blocks rolling update'},
+      {d:'var(--success)',t:'Quick Terminating → graceful shutdown working as expected'}
+    ],
+    footer:'📌 Best practice: app should handle SIGTERM and drain connections within grace period'
+  },
+
+  completed:{
+    icon:'✅', name:'Completed', sub:'Container exited 0 — this is success, not an error',
+    layer:'Application', layer_color:'var(--app)', layer_bg:'var(--app-bg)',
+    comps:[{l:'App process',c:'var(--app)'},{l:'kubelet',c:'var(--node)'},{l:'Job controller',c:'var(--cp)'}],
+    triggers:[
+      {t:'Container ran to completion and exited 0 (success)',ok:true},
+      {t:'restartPolicy: Never — kubelet does not restart it',ok:true},
+      {t:'Normal for: Kubernetes Jobs, DB migrations, one-time scripts',ok:true},
+      {t:'NOT normal for: Deployment pods — means app exited unexpectedly',ok:false}
+    ],
+    cmds:[
+      {l:'Read final logs of completed pod',c:'kubectl logs <pod>'},
+      {l:'Check exit code and duration',c:'kubectl describe pod <pod> | grep -A5 "State:"'},
+      {l:'For Jobs: check completions',c:'kubectl get job <job-name>'},
+      {l:'Check if Deployment pod completed (should not happen)',c:'kubectl get pod <pod> -o jsonpath="{.spec.restartPolicy}"'}
+    ],
+    look:[
+      {d:'var(--success)',t:'Exit code 0 on a Job pod → expected, job succeeded'},
+      {d:'var(--danger)',t:'Deployment pod Completed → restartPolicy wrong or app exits unexpectedly'},
+      {d:'var(--warn)',t:'Job.spec.completions not met → some pods failed before completing'}
+    ],
+    footer:'📌 Completed + exit 0 = success. For long-running services, restartPolicy should be Always.'
+  },
+
+  evicted:{
+    icon:'🗑️', name:'Evicted', sub:'Kubelet evicted pod due to node resource pressure',
+    layer:'Node / Kubelet', layer_color:'var(--node)', layer_bg:'var(--node-bg)',
+    comps:[{l:'kubelet eviction manager',c:'var(--node)'},{l:'Node',c:'var(--node)'},{l:'cAdvisor',c:'var(--node)'}],
+    triggers:[
+      {t:'Node DiskPressure: ephemeral storage or image storage filling up',ok:false},
+      {t:'Node MemoryPressure: available memory below eviction threshold',ok:false},
+      {t:'Pod exceeded ephemeral-storage limit',ok:false},
+      {t:'Kubelet evicts lowest-priority pods first (BestEffort → Burstable → Guaranteed)',ok:false}
+    ],
+    cmds:[
+      {l:'Check eviction message',c:'kubectl describe pod <pod> | grep -A5 "Reason.*Evicted"'},
+      {l:'Check node conditions',c:'kubectl describe node <node> | grep -E "DiskPressure|MemoryPressure"'},
+      {l:'Check node disk usage (SSH)',c:'df -h && du -sh /var/lib/containerd'},
+      {l:'View top disk-consuming pods',c:'kubectl get pods -A -o json | jq ".items[] | select(.status.phase==\\"Failed\\")"'}
+    ],
+    look:[
+      {d:'var(--danger)',t:'"The node was low on resource: ephemeral-storage" in eviction message'},
+      {d:'var(--danger)',t:'Multiple pods evicted from same node → node-level disk/memory issue'},
+      {d:'var(--warn)',t:'No ephemeral-storage limits set → pods can fill disk and cause cascading evictions'},
+      {d:'var(--warn)',t:'containerd image cache bloated → prune with crictl rmi --prune'}
+    ],
+    footer:'📌 Fix: set resources.limits.ephemeral-storage. Use Azure Monitor for disk alerts.'
+  },
+
+  scheduled:{
+    icon:'✅', name:'Scheduled — Node Assigned', sub:'Scheduler successfully found a node and bound the pod',
+    layer:'Control Plane', layer_color:'var(--cp)', layer_bg:'var(--cp-bg)',
+    comps:[{l:'kube-scheduler',c:'var(--cp)'},{l:'API Server',c:'var(--cp)'},{l:'Node',c:'var(--node)'}],
+    triggers:[
+      {t:'Node passed all filter predicates (taints, resources, affinity)',ok:true},
+      {t:'Scheduler wrote nodeName to pod.spec.nodeName in etcd',ok:true},
+      {t:'Kubelet on that node detects the new binding and starts working',ok:true}
+    ],
+    cmds:[
+      {l:'Confirm node assignment',c:'kubectl get pod <pod> -o wide'},
+      {l:'Check pod events for "Successfully assigned"',c:'kubectl describe pod <pod> | grep "Successfully assigned"'}
+    ],
+    look:[
+      {d:'var(--success)',t:'"Successfully assigned <ns>/<pod> to <node>" in Events'},
+      {d:'var(--success)',t:'NODE column populated in kubectl get pod -o wide'}
+    ],
+    footer:'📌 After scheduling, kubelet on the assigned node takes over.'
+  }
+
+};
+
+function chipHtml(comp) {
+  return '<span class="chip" style="color:'+comp.c+';border-color:'+comp.c+';background:'+comp.c.replace(')',',0.12)').replace('var(','rgba(').replace('#','')+'">'+comp.l+'</span>';
+}
+
+function getChipHtml(comp) {
+  var c = comp.c;
+  // Map CSS vars to rgba
+  var bgMap = {
+    'var(--cp)':'rgba(59,130,246,0.12)',
+    'var(--node)':'rgba(16,185,129,0.12)',
+    'var(--runtime)':'rgba(245,158,11,0.12)',
+    'var(--app)':'rgba(239,68,68,0.12)',
+    'var(--azure)':'rgba(139,92,246,0.12)',
+    'var(--net)':'rgba(6,182,212,0.12)'
+  };
+  var bg = bgMap[c] || 'rgba(255,255,255,0.08)';
+  return '<span class="chip" style="color:'+c+';border-color:'+c+';background:'+bg+'">'+comp.l+'</span>';
+}
+
+function showDetail(key) {
+  var s = STATES[key];
+  if(!s) return;
+
+  // Remove active from all
+  var nodes = document.querySelectorAll('.n');
+  for(var i=0;i<nodes.length;i++) nodes[i].classList.remove('active');
+  var el = document.getElementById('n-'+key);
+  if(el) el.classList.add('active');
+
+  document.getElementById('detail-empty').style.display = 'none';
+  document.getElementById('detail-content').style.display = 'block';
+
+  document.getElementById('d-icon').textContent = s.icon;
+  document.getElementById('d-name').textContent = s.name;
+  document.getElementById('d-sub').textContent = s.sub;
+
+  var layerEl = document.getElementById('d-layer');
+  var layerBgMap = {
+    'Control Plane':'var(--cp-bg)',
+    'Node / Kubelet':'var(--node-bg)',
+    'Container Runtime':'var(--runtime-bg)',
+    'Application':'var(--app-bg)',
+    'Azure Dependency':'var(--azure-bg)',
+    'Networking':'var(--net-bg)'
+  };
+  var layerColorMap = {
+    'Control Plane':'var(--cp)',
+    'Node / Kubelet':'var(--node)',
+    'Container Runtime':'var(--runtime)',
+    'Application':'var(--app)',
+    'Azure Dependency':'var(--azure)',
+    'Networking':'var(--net)'
+  };
+  layerEl.textContent = '📍 ' + s.layer;
+  layerEl.style.background = layerBgMap[s.layer] || 'var(--surface2)';
+  layerEl.style.color = layerColorMap[s.layer] || 'var(--muted)';
+  layerEl.style.borderColor = layerColorMap[s.layer] || 'var(--border)';
+  layerEl.style.border = '1px solid';
+
+  // Components
+  var compsEl = document.getElementById('d-comps');
+  compsEl.innerHTML = '';
+  for(var ci=0;ci<s.comps.length;ci++) {
+    compsEl.innerHTML += getChipHtml(s.comps[ci]);
+  }
+
+  // Triggers
+  var triEl = document.getElementById('d-triggers');
+  triEl.innerHTML = '';
+  for(var ti=0;ti<s.triggers.length;ti++) {
+    var t = s.triggers[ti];
+    var cls = t.ok ? 'ok' : (t.warn ? 'warn' : '');
+    triEl.innerHTML += '<li class="'+cls+'">'+t.t+'</li>';
+  }
+
+  // Commands
+  var cmdsEl = document.getElementById('d-cmds');
+  cmdsEl.innerHTML = '';
+  for(var ki=0;ki<s.cmds.length;ki++) {
+    var cmd = s.cmds[ki];
+    cmdsEl.innerHTML += '<div class="cmd" onclick="copyCmd(this)"><span class="cmd-label">'+cmd.l+'</span>'+cmd.c+'<span class="cmd-copy">copy</span></div>';
+  }
+
+  // Look for
+  var lookEl = document.getElementById('d-look');
+  lookEl.innerHTML = '';
+  for(var li=0;li<s.look.length;li++) {
+    var lk = s.look[li];
+    lookEl.innerHTML += '<div class="look-item"><div class="look-dot" style="background:'+lk.d+'"></div><div>'+lk.t+'</div></div>';
+  }
+
+  document.getElementById('d-footer').textContent = s.footer;
+
+  // Scroll detail to top
+  document.getElementById('detail').scrollTop = 0;
+}
+
+function copyCmd(el) {
+  var label = el.querySelector('.cmd-label');
+  var copy = el.querySelector('.cmd-copy');
+  var text = el.textContent.replace(label.textContent,'').replace(copy.textContent,'').trim();
+  navigator.clipboard.writeText(text).then(function(){
+    copy.textContent = 'copied!';
+    setTimeout(function(){ copy.textContent = 'copy'; }, 1500);
+  });
+}
+
+// Wire up all nodes
+document.addEventListener('DOMContentLoaded', function(){
+  var nodes = document.querySelectorAll('[data-state]');
+  for(var i=0;i<nodes.length;i++){
+    (function(node){
+      node.addEventListener('click', function(e){
+        showDetail(node.getAttribute('data-state'));
+        e.stopPropagation();
+      });
+    })(nodes[i]);
+  }
+  // Show first state by default
+  showDetail('kubectl');
+});
+</script>
+</body>
+</html>
