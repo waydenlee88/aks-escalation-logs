@@ -40,7 +40,7 @@ No fluff. No "it depends." Just the signal.
 Interactive HTML guides — open in browser or embed in GitHub Pages:
 
 - [AKS Pod States](visuals/pod-states.html) — What each pod failure state means and what to check first
-- [pod-lifecycle.html](visuals/pod-lifecycle.html) | Interactive AKS Pod Lifecycle diagram — click any state to see components, commands, and what to investigate
+- [pod-lifecycle.html](visuals/pod-lifecycle.html)  — Interactive AKS Pod Lifecycle diagram — click any state to see components, commands, and what to investigate
 
 ---
 
